@@ -444,7 +444,7 @@ def test_renderer_script_includes_user_script_manager_ui_contract():
     assert "setAuthMethod(\"chatgpt\")" in text
     assert "patchFastModeGateOnObject" not in text
     assert "Codex++" in text
-    assert "codexPlusVersion = \"1.0.5\"" in text
+    assert "codexPlusVersion = \"1.0.6-dev\"" in text
     assert "Codex++ ${codexPlusVersion}" in text
     assert "提出问题" in text
     assert "https://github.com/BigPizzaV3/CodexPlusPlus/issues" in text
@@ -465,6 +465,11 @@ def test_renderer_script_includes_user_script_manager_ui_contract():
     assert "projectMove" in text
     assert "会话项目移动" in text
     assert "移动按钮" in text
+    assert "同步当前会话 API" in text
+    assert "data-codex-sync-current-session-api" in text
+    assert "/sync-thread-model" in text
+    assert "currentSessionRef" in text
+    assert "sessionIdFromUrl" in text
     assert "codex-plus-modal-overlay" in text
     assert "codex-plus-modal-content" in text
     assert "codex-plus-modal-header" in text
@@ -474,7 +479,7 @@ def test_renderer_script_includes_user_script_manager_ui_contract():
     assert "codex-plus-menu-floating" in text
     assert "findNativeMenuInsertionPoint" in text
     assert "if (!codexPlusSettings().nativeMenuPlacement) return null" in text
-    assert "right: 140px" in text
+    assert "right: var(--codex-plus-menu-right, 140px)" in text
     assert "left: auto" in text
     assert "pointer-events: auto" in text
     assert "-webkit-app-region: no-drag" in text
@@ -486,7 +491,7 @@ def test_renderer_script_includes_user_script_manager_ui_contract():
     assert "removeDuplicateCodexPlusMenus" in text
     assert "data-codex-plus-menu" in text
     assert "textContent || \"\").trim() === `Codex++ ${codexPlusVersion}`" in text
-    assert "codexPlusMenuVersion = \"5\"" in text
+    assert "dataset.codexPlusMenuVersion = \"6\"" in text
     assert "codexPlusTriggerInstalled = \"5\"" in text
     assert ".codex-plus-trigger:hover" not in text
 

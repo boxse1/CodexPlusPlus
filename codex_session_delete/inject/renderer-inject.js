@@ -4,6 +4,7 @@
   const exportButtonClass = "codex-export-button";
   const projectMoveButtonClass = "codex-project-move-button";
   const projectMoveOverlayClass = "codex-project-move-overlay";
+  const apiSyncButtonClass = "codex-api-sync-button";
   const actionButtonClass = "codex-session-action-button";
   const actionGroupClass = "codex-session-actions";
   const timelineClass = "codex-conversation-timeline";
@@ -30,7 +31,7 @@
   const codexArchiveRowActionsVersion = "1";
   const codexArchiveDeleteAllVersion = "2";
   const codexConversationTimelineVersion = "1";
-  const codexPlusVersion = "1.0.5";
+  const codexPlusVersion = "1.0.6-dev";
   const codexPlusSettingsKey = "codexPlusSettings";
   window.__codexProjectMoveRuntimeId = (window.__codexProjectMoveRuntimeId || 0) + 1;
   const codexProjectMoveRuntimeId = window.__codexProjectMoveRuntimeId;
@@ -380,6 +381,8 @@
       .codex-plus-user-script-error { margin-top: 2px; color: #f87171; font-size: 11px; word-break: break-all; }
       .codex-plus-user-script-actions { display: grid; justify-items: end; gap: 8px; min-width: 120px; }
       .codex-plus-user-script-reload { border: 1px solid rgba(255,255,255,.18); border-radius: 7px; background: #3f3f46; color: #f3f4f6; font: 12px system-ui, sans-serif; padding: 6px 8px; }
+      .${apiSyncButtonClass}[data-status="ok"] { border-color: rgba(52,211,153,.65); color: #bbf7d0; }
+      .${apiSyncButtonClass}[data-status="failed"] { border-color: rgba(248,113,113,.65); color: #fecaca; }
       .${timelineClass} {
         position: fixed;
         top: calc(72px + 12px);
@@ -616,6 +619,10 @@
               <button type="button" class="codex-plus-toggle" data-codex-plus-setting="projectMove"><span></span></button>
             </div>
             <div class="codex-plus-row">
+              <div><div class="codex-plus-row-title">同步当前会话 API</div><div class="codex-plus-row-description">把当前会话的本地 model_provider/model 对齐到当前 Codex 配置，用于切换 API 后继续这条会话。</div></div>
+              <button type="button" class="codex-plus-action-button ${apiSyncButtonClass}" data-codex-sync-current-session-api="true">同步 API</button>
+            </div>
+            <div class="codex-plus-row">
               <div><div class="codex-plus-row-title">对话 Timeline</div><div class="codex-plus-row-description">在对话右侧显示用户提问时间线，悬停查看摘要，点击跳转。</div></div>
               <button type="button" class="codex-plus-toggle" data-codex-plus-setting="conversationTimeline"><span></span></button>
             </div>
@@ -676,6 +683,10 @@
       }
       if (target?.closest("[data-codex-backend-repair]")) {
         repairBackend();
+        return;
+      }
+      if (target?.closest("[data-codex-sync-current-session-api]")) {
+        syncCurrentSessionApi(target.closest("[data-codex-sync-current-session-api]"));
         return;
       }
       const issueButton = target?.closest("[data-codex-plus-issue]");
@@ -986,11 +997,65 @@
     return { session_id: sessionId, title };
   }
 
+  function sessionIdFromUrl(url = window.location.href) {
+    const match = String(url).match(/(?:session|conversation|thread)[=/:-]([A-Za-z0-9_.-]+)/i) || String(url).match(/\/([A-Za-z0-9_-]{8,})(?:[/?#]|$)/);
+    return match ? match[1] : "";
+  }
+
+  function currentSessionRef() {
+    const currentRow = sessionRows().find((row) => isCurrentSessionRow(row, sessionRefFromRow(row)));
+    if (currentRow) return sessionRefFromRow(currentRow);
+    return { session_id: sessionIdFromUrl(), title: document.title.replace(/\s*[|-]\s*Codex.*$/i, "").trim().slice(0, 160) || "当前会话" };
+  }
+
   async function postJson(path, payload) {
     if (!window.__codexSessionDeleteBridge) {
       return { status: "failed", message: "桥接不可用，请重启启动器" };
     }
     return await window.__codexSessionDeleteBridge(path, payload);
+  }
+
+  async function syncCurrentSessionApi(button) {
+    const ref = currentSessionRef();
+    if (!ref.session_id) {
+      showToast("同步失败：未找到当前会话 ID", null);
+      return;
+    }
+    if (button) {
+      button.disabled = true;
+      button.dataset.status = "checking";
+      button.textContent = "同步中";
+    }
+    try {
+      const result = await postJson("/sync-thread-model", ref);
+      if (result.status === "synced") {
+        if (button) {
+          button.dataset.status = "ok";
+          button.textContent = "已同步";
+        }
+        showToast(`${result.message || "已同步到当前 API"}：${result.model_provider || ""}/${result.model || ""}`, null);
+        return;
+      }
+      if (button) {
+        button.dataset.status = "failed";
+        button.textContent = "同步失败";
+      }
+      showToast(result.message || "同步失败", null);
+    } catch (error) {
+      if (button) {
+        button.dataset.status = "failed";
+        button.textContent = "同步失败";
+      }
+      showToast(`同步失败：${error?.message || error}`, null);
+    } finally {
+      if (button) {
+        setTimeout(() => {
+          button.disabled = false;
+          delete button.dataset.status;
+          button.textContent = "同步 API";
+        }, 2200);
+      }
+    }
   }
 
   function downloadMarkdown(filename, markdown) {

@@ -97,6 +97,49 @@ class SQLiteStorageAdapter:
             **self._codex_thread_timestamp_payload(row),
         }
 
+    def sync_codex_thread_model(self, session: SessionRef, model_provider: str, model: str) -> dict[str, object]:
+        provider = model_provider.strip()
+        model_name = model.strip()
+        if not provider or not model_name:
+            return {"status": "failed", "session_id": session.session_id, "message": "当前 API 或模型为空"}
+        if not self.db_path.exists():
+            return {"status": "failed", "session_id": session.session_id, "message": f"Database not found: {self.db_path}"}
+
+        with sqlite3.connect(self.db_path) as db:
+            db.row_factory = sqlite3.Row
+            if self._schema_kind(db) != "codex_threads" or not self._has_columns(db, "threads", {"model_provider", "model", "rollout_path"}):
+                return {"status": "failed", "session_id": session.session_id, "message": "Unsupported local storage schema"}
+            thread_id = self._normalize_codex_thread_id(session.session_id)
+            columns = ["id", "title", "model_provider", "model", "rollout_path", *self._codex_thread_timestamp_columns(db)]
+            row = db.execute(f"SELECT {', '.join(columns)} FROM threads WHERE id = ?", (thread_id,)).fetchone()
+            if row is None:
+                return {"status": "failed", "session_id": thread_id, "message": "Thread not found in local storage"}
+            previous_provider = str(row["model_provider"] or "")
+            previous_model = str(row["model"] or "")
+            db.execute(
+                "UPDATE threads SET model_provider = ?, model = ? WHERE id = ?",
+                (provider, model_name, thread_id),
+            )
+            db.commit()
+
+        rollout_result = self._update_rollout_session_meta_fields(
+            str(row["rollout_path"] or ""),
+            thread_id,
+            {"model_provider": provider, "model": model_name},
+        )
+        return {
+            "status": "synced",
+            "session_id": thread_id,
+            "message": "已同步到当前 API",
+            "previous_model_provider": previous_provider,
+            "previous_model": previous_model,
+            "model_provider": provider,
+            "model": model_name,
+            "rollout_updated": rollout_result["updated"],
+            "rollout_error": rollout_result["error"],
+            **self._codex_thread_timestamp_payload(row),
+        }
+
     def codex_thread_sort_key(self, session: SessionRef) -> dict[str, object]:
         if not self.db_path.exists():
             return {"status": "failed", "session_id": session.session_id, "message": f"Database not found: {self.db_path}"}
@@ -242,6 +285,9 @@ class SQLiteStorageAdapter:
         return file_backups
 
     def _update_rollout_session_meta_cwd(self, rollout_path: str, thread_id: str, target_cwd: str) -> dict[str, object]:
+        return self._update_rollout_session_meta_fields(rollout_path, thread_id, {"cwd": target_cwd})
+
+    def _update_rollout_session_meta_fields(self, rollout_path: str, thread_id: str, fields: dict[str, str]) -> dict[str, object]:
         if not rollout_path:
             return {"updated": False, "error": ""}
         path = Path(rollout_path)
@@ -259,8 +305,13 @@ class SQLiteStorageAdapter:
                     lines.append(raw_line)
                     continue
                 payload = item.get("payload")
-                if item.get("type") == "session_meta" and isinstance(payload, dict) and payload.get("id") == thread_id and payload.get("cwd") != target_cwd:
-                    payload["cwd"] = target_cwd
+                line_changed = False
+                if item.get("type") == "session_meta" and isinstance(payload, dict) and payload.get("id") == thread_id:
+                    for key, value in fields.items():
+                        if payload.get(key) != value:
+                            payload[key] = value
+                            line_changed = True
+                if line_changed:
                     raw_line = json.dumps(item, ensure_ascii=False, separators=(",", ":")) + line_end
                     changed = True
                 lines.append(raw_line)

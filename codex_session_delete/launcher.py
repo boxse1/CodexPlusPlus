@@ -7,6 +7,7 @@ import subprocess
 import sys
 import threading
 import time
+import tomllib
 import uuid
 from dataclasses import dataclass
 from pathlib import Path
@@ -24,10 +25,29 @@ from codex_session_delete.storage_adapter import SQLiteStorageAdapter
 from codex_session_delete.user_scripts import UserScriptManager
 
 
+def codex_config_path() -> Path:
+    return Path(os.environ.get("CODEX_HOME", Path.home() / ".codex")) / "config.toml"
+
+
+def current_codex_model_config(config_path: Path | None = None) -> dict[str, str]:
+    path = config_path or codex_config_path()
+    if not path.is_file():
+        return {"model_provider": "", "model": ""}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError, UnicodeDecodeError):
+        return {"model_provider": "", "model": ""}
+    return {
+        "model_provider": str(data.get("model_provider") or "").strip(),
+        "model": str(data.get("model") or "").strip(),
+    }
+
+
 class ApiFirstDeleteService:
-    def __init__(self, api_adapter: ApiAdapter, db_path: Path | None, backup_dir: Path):
+    def __init__(self, api_adapter: ApiAdapter, db_path: Path | None, backup_dir: Path, config_path: Path | None = None):
         self.api_adapter = api_adapter
         self.local_adapter = SQLiteStorageAdapter(db_path, BackupStore(backup_dir)) if db_path else None
+        self.config_path = config_path
 
     def delete(self, session: SessionRef) -> DeleteResult:
         api_result = self.api_adapter.delete(session)
@@ -51,6 +71,14 @@ class ApiFirstDeleteService:
         if self.local_adapter is None:
             return {"status": DeleteStatus.FAILED.value, "session_id": session.session_id, "message": "No local database configured"}
         return self.local_adapter.move_codex_thread_workspace(session, target_cwd)
+
+    def sync_thread_model_to_current_api(self, session: SessionRef) -> dict[str, object]:
+        if self.local_adapter is None:
+            return {"status": DeleteStatus.FAILED.value, "session_id": session.session_id, "message": "No local database configured"}
+        current = current_codex_model_config(self.config_path)
+        if not current["model_provider"] or not current["model"]:
+            return {"status": DeleteStatus.FAILED.value, "session_id": session.session_id, "message": "当前 Codex 配置未找到 model_provider/model"}
+        return self.local_adapter.sync_codex_thread_model(session, current["model_provider"], current["model"])
 
     def thread_sort_key(self, session: SessionRef) -> dict[str, object]:
         if self.local_adapter is None:
@@ -446,6 +474,9 @@ def handle_bridge_request(
     if path == "/move-thread-workspace":
         session = SessionRef(session_id=str(payload.get("session_id", "")), title=str(payload.get("title", "")))
         return service.move_thread_workspace(session, str(payload.get("target_cwd", "")))
+    if path == "/sync-thread-model":
+        session = SessionRef(session_id=str(payload.get("session_id", "")), title=str(payload.get("title", "")))
+        return service.sync_thread_model_to_current_api(session)
     if path == "/thread-sort-key":
         session = SessionRef(session_id=str(payload.get("session_id", "")), title=str(payload.get("title", "")))
         return service.thread_sort_key(session)

@@ -40,6 +40,7 @@ Codex++ 是一个面向 Codex App 的外部增强启动器。它不修改 Codex 
   - 插件选项解锁
   - 特殊插件强制安装
   - 会话删除
+- 在切换 Codex API/model 后，可从 `Codex++` 菜单把当前会话同步到当前 `model_provider` / `model`
 - 支持 Windows 快捷方式安装/卸载
 - 支持 macOS 生成 `/Applications/Codex++.app`
 - 支持基于 GitHub Release 检查和更新 Codex++
@@ -261,6 +262,14 @@ Codex++ 默认读取 Codex 本地数据库：
 ```text
 ~/.codex-session-delete/backups
 ```
+
+`Codex++` 菜单里的“同步当前会话 API”会读取：
+
+```text
+~/.codex/config.toml
+```
+
+然后把当前会话在 `state_5.sqlite` 中的 `model_provider` / `model` 同步为当前配置值，并同步对应 rollout JSONL 的 `session_meta`。这个功能只调整本地会话元数据，不会修改 API key、base URL 或其他 provider 配置。
 
 隐藏启动失败日志位于：
 

@@ -121,6 +121,17 @@ def test_launch_codex_keeps_explicit_proxy(monkeypatch):
     assert env["HTTPS_PROXY"] == "http://127.0.0.1:9999"
 
 
+def test_current_codex_model_config_reads_top_level_config(tmp_path):
+    config_path = tmp_path / "config.toml"
+    config_path.write_text('model_provider = "pixel_api"\nmodel = "gpt-5.5"\n', encoding="utf-8")
+
+    assert launcher.current_codex_model_config(config_path) == {"model_provider": "pixel_api", "model": "gpt-5.5"}
+
+
+def test_current_codex_model_config_tolerates_missing_config(tmp_path):
+    assert launcher.current_codex_model_config(tmp_path / "missing.toml") == {"model_provider": "", "model": ""}
+
+
 def test_launch_codex_macos_uses_open_command(monkeypatch, tmp_path):
     app = tmp_path / "Codex.app"
     (app / "Contents" / "MacOS").mkdir(parents=True)
