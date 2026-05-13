@@ -42,6 +42,16 @@ if errorlevel 1 goto error
 echo.
 echo Codex++ installed successfully.
 echo You can launch it from the Codex++ desktop shortcut.
+echo.
+set /p launch_now=Start Codex++ now? [Y/N]:
+if /i "%launch_now%"=="Y" (
+    echo Starting Codex++...
+    if exist "%VENV_DIR%\Scripts\pythonw.exe" (
+        "%VENV_DIR%\Scripts\pythonw.exe" -m codex_session_delete launch
+    ) else (
+        "%VENV_PY%" -m codex_session_delete launch
+    )
+)
 pause
 goto end
 
