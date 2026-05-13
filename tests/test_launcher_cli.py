@@ -3,7 +3,7 @@ from pathlib import Path
 import pytest
 
 from codex_session_delete import cli, launcher
-from codex_session_delete.launcher import build_codex_command, launch_codex_app, packaged_app_user_model_id
+from codex_session_delete.launcher import build_codex_arguments, build_codex_command, launch_codex_app, packaged_app_user_model_id
 
 
 class FakeServer:
@@ -31,6 +31,7 @@ class FakeProcess:
 def test_launch_codex_windows_adds_remote_debugging_port(monkeypatch):
     app_dir = Path("C:/Codex/app")
     popen_calls = []
+    monkeypatch.setattr(launcher, "local_proxy_url", lambda: None)
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda args, **kw: popen_calls.append(args))
 
     launch_codex_app(app_dir, 9229)
@@ -43,6 +44,7 @@ def test_launch_codex_windows_adds_remote_debugging_port(monkeypatch):
 def test_launch_codex_windows_allows_devtools_websocket_origin(monkeypatch):
     app_dir = Path("C:/Codex/app")
     popen_calls = []
+    monkeypatch.setattr(launcher, "local_proxy_url", lambda: None)
     monkeypatch.setattr(launcher.subprocess, "Popen", lambda args, **kw: popen_calls.append(args))
 
     launch_codex_app(app_dir, 9229)
@@ -63,6 +65,51 @@ def test_launch_codex_injects_detected_local_proxy(monkeypatch):
 
     assert popen_calls[0][1]["env"]["HTTP_PROXY"] == "http://127.0.0.1:7897"
     assert popen_calls[0][1]["env"]["HTTPS_PROXY"] == "http://127.0.0.1:7897"
+    assert "--proxy-server=http://127.0.0.1:7897" in popen_calls[0][0]
+
+
+def test_launch_codex_injects_socks_proxy_for_chromium(monkeypatch):
+    app_dir = Path("C:/Codex/app")
+    popen_calls = []
+    monkeypatch.delenv("HTTP_PROXY", raising=False)
+    monkeypatch.delenv("HTTPS_PROXY", raising=False)
+    monkeypatch.delenv("ALL_PROXY", raising=False)
+    monkeypatch.setattr(launcher, "local_proxy_url", lambda: "socks5h://127.0.0.1:7897")
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda args, **kw: popen_calls.append((args, kw)))
+
+    launch_codex_app(app_dir, 9229)
+
+    assert popen_calls[0][1]["env"]["HTTP_PROXY"] == "socks5h://127.0.0.1:7897"
+    assert popen_calls[0][1]["env"]["HTTPS_PROXY"] == "socks5h://127.0.0.1:7897"
+    assert popen_calls[0][1]["env"]["ALL_PROXY"] == "socks5h://127.0.0.1:7897"
+    assert "--proxy-server=socks5://127.0.0.1:7897" in popen_calls[0][0]
+
+
+def test_build_codex_arguments_omits_proxy_when_not_configured():
+    assert build_codex_arguments(9229, {}) == [
+        "--remote-debugging-port=9229",
+        "--remote-allow-origins=http://127.0.0.1:9229",
+    ]
+
+
+def test_build_codex_arguments_maps_socks5h_for_chromium():
+    args = build_codex_arguments(9229, {"HTTPS_PROXY": "socks5h://127.0.0.1:7897"})
+
+    assert "--proxy-server=socks5://127.0.0.1:7897" in args
+
+
+def test_local_proxy_url_prefers_socks5_protocol_probe(monkeypatch):
+    monkeypatch.setattr(launcher, "_probe_socks5_proxy", lambda port: port == 7897)
+    monkeypatch.setattr(launcher, "_probe_http_proxy", lambda port: (_ for _ in ()).throw(AssertionError("HTTP probe not needed")))
+
+    assert launcher.local_proxy_url() == "socks5h://127.0.0.1:7897"
+
+
+def test_local_proxy_url_detects_http_after_socks_probe_fails(monkeypatch):
+    monkeypatch.setattr(launcher, "_probe_socks5_proxy", lambda port: False)
+    monkeypatch.setattr(launcher, "_probe_http_proxy", lambda port: port == 7890)
+
+    assert launcher.local_proxy_url() == "http://127.0.0.1:7890"
 
 
 def test_launch_codex_keeps_explicit_proxy(monkeypatch):
@@ -105,6 +152,9 @@ def test_launch_uses_packaged_activation_for_windowsapps(monkeypatch):
     app_dir = Path("C:/Program Files/WindowsApps/OpenAI.Codex_26.506.2212.0_x64__2p2nqsd0c76g0/app")
     activated = []
     launched = []
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"):
+        monkeypatch.delenv(name, raising=False)
+    monkeypatch.setattr(launcher, "local_proxy_url", lambda: None)
     monkeypatch.setattr(launcher.sys, "platform", "win32")
     monkeypatch.setattr(
         launcher,

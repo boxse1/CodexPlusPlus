@@ -124,25 +124,67 @@ def select_windows_loopback_port(requested_port: int) -> int:
     return _find_available_loopback_port()
 
 
-def build_codex_arguments(debug_port: int) -> list[str]:
-    return [
+def proxy_from_environment(env: dict[str, str] | None = None) -> str | None:
+    source = env or os.environ
+    for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"):
+        value = source.get(name)
+        if value:
+            return value
+    return None
+
+
+def chromium_proxy_argument(proxy: str | None) -> str | None:
+    if not proxy:
+        return None
+    normalized = proxy.lower()
+    if not normalized.startswith(("http://", "https://", "socks4://", "socks5://", "socks5h://")):
+        return None
+    if normalized.startswith("socks5h://"):
+        proxy = "socks5://" + proxy[len("socks5h://") :]
+    return f"--proxy-server={proxy}"
+
+
+def build_codex_arguments(debug_port: int, env: dict[str, str] | None = None) -> list[str]:
+    args = [
         f"--remote-debugging-port={debug_port}",
         f"--remote-allow-origins=http://127.0.0.1:{debug_port}",
     ]
+    proxy_arg = chromium_proxy_argument(proxy_from_environment(env))
+    if proxy_arg:
+        args.append(proxy_arg)
+    return args
 
 
 def has_proxy_environment(env: dict[str, str] | None = None) -> bool:
-    source = env or os.environ
-    return any(source.get(name) for name in ("HTTPS_PROXY", "HTTP_PROXY", "ALL_PROXY", "https_proxy", "http_proxy", "all_proxy"))
+    return proxy_from_environment(env) is not None
+
+
+def _probe_socks5_proxy(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2) as probe:
+            probe.settimeout(0.5)
+            probe.sendall(b"\x05\x01\x00")
+            return probe.recv(2) == b"\x05\x00"
+    except OSError:
+        return False
+
+
+def _probe_http_proxy(port: int) -> bool:
+    try:
+        with socket.create_connection(("127.0.0.1", port), timeout=0.2) as probe:
+            probe.settimeout(0.5)
+            probe.sendall(b"CONNECT example.com:443 HTTP/1.1\r\nHost: example.com:443\r\n\r\n")
+            return probe.recv(16).startswith(b"HTTP/")
+    except OSError:
+        return False
 
 
 def local_proxy_url() -> str | None:
     for port in (7897, 7890, 10809, 10808, 1080):
-        try:
-            with socket.create_connection(("127.0.0.1", port), timeout=0.2):
-                return f"http://127.0.0.1:{port}"
-        except OSError:
-            continue
+        if _probe_socks5_proxy(port):
+            return f"socks5h://127.0.0.1:{port}"
+        if _probe_http_proxy(port):
+            return f"http://127.0.0.1:{port}"
     return None
 
 
@@ -165,8 +207,8 @@ def build_codex_executable(app_dir: Path) -> Path:
     return next((path for path in candidates if path.exists()), candidates[-1])
 
 
-def build_codex_command(app_dir: Path, debug_port: int) -> list[str]:
-    return [str(build_codex_executable(app_dir)), *build_codex_arguments(debug_port)]
+def build_codex_command(app_dir: Path, debug_port: int, env: dict[str, str] | None = None) -> list[str]:
+    return [str(build_codex_executable(app_dir)), *build_codex_arguments(debug_port, env)]
 
 
 def packaged_app_user_model_id(app_dir: Path) -> str | None:
@@ -267,7 +309,7 @@ def launch_codex_app(app_dir: Path, debug_port: int) -> Any:
         previous = {key: os.environ.get(key) for key in proxy_keys}
         os.environ.update({key: env[key] for key in proxy_keys if key in env})
         try:
-            return activate_packaged_app(app_user_model_id, subprocess.list2cmdline(build_codex_arguments(debug_port)))
+            return activate_packaged_app(app_user_model_id, subprocess.list2cmdline(build_codex_arguments(debug_port, env)))
         finally:
             for key, value in previous.items():
                 if value is None:
@@ -275,9 +317,9 @@ def launch_codex_app(app_dir: Path, debug_port: int) -> Any:
                 else:
                     os.environ[key] = value
     if app_dir.suffix == ".app":
-        subprocess.run(["open", "-a", str(app_dir), "--args", *build_codex_arguments(debug_port)], check=True, env=env)
+        subprocess.run(["open", "-a", str(app_dir), "--args", *build_codex_arguments(debug_port, env)], check=True, env=env)
         return None
-    return subprocess.Popen(build_codex_command(app_dir, debug_port), env=env)
+    return subprocess.Popen(build_codex_command(app_dir, debug_port, env), env=env)
 
 
 def start_helper(service, export_service: MarkdownExportService | None = None, host: str = "127.0.0.1", port: int = 57321) -> HelperServer:
